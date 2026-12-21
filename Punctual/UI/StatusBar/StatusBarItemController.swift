@@ -350,7 +350,8 @@ final class StatusBarItemController {
     }
 
     /// Whether a plain click anywhere on the item joins: the user opted in and the chip
-    /// is showing. A modified click still opens the panel, as it does beside the chip.
+    /// is showing. A Shift-, Option- or Command-click still opens the panel, as it
+    /// does beside the chip, and a Control-click still opens the quick-actions menu.
     private var joinsOnAnyClick: Bool {
         guard NSEvent.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]) else {
             return false

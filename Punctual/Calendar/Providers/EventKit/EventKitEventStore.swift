@@ -63,28 +63,68 @@ extension EKEventStore: AuthenticatedEventStore {
     /// a store made from a list of sources never picks up a new one by itself.
     ///
     /// The account check builds a second store, so it runs at most once a minute;
-    /// store-change notifications can arrive in bursts.
+    /// store-change notifications can arrive in bursts. A request inside that minute
+    /// is not dropped: one check runs when the minute is up.
     public func refreshSources() async {
         await Task.detached(priority: .userInitiated) {
-            let current = EKEventStore.shared
-            current.refreshSourcesIfNecessary()
-            guard EKEventStore.isAccessGranted, EKEventStore.claimAccountCheck(now: Date()) else { return }
-            let fresh = EKEventStore()
-            if EKEventStore.sourceIdentifiers(of: fresh) != EKEventStore.sourceIdentifiers(of: current) {
-                EKEventStore.shared = EKEventStore.storeIncludingDelegateSources(from: fresh)
+            EKEventStore.shared.refreshSourcesIfNecessary()
+            guard EKEventStore.isAccessGranted else { return }
+            switch EKEventStore.claimAccountCheck(now: Date()) {
+            case .now:
+                EKEventStore.rebuildIfAccountsChanged()
+            case .after(let delay):
+                Task.detached(priority: .utility) {
+                    try? await Task.sleep(for: .seconds(delay))
+                    EKEventStore.accountCheckState.withLock { state in
+                        state.last = Date()
+                        state.trailingCheckScheduled = false
+                    }
+                    EKEventStore.rebuildIfAccountsChanged()
+                }
+            case .alreadyScheduled:
+                break
             }
         }.value
     }
 
-    private static let lastAccountCheck = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    /// Swaps in a store over the current accounts when they differ from the store's.
+    private static func rebuildIfAccountsChanged() {
+        guard isAccessGranted else { return }
+        let current = shared
+        let fresh = EKEventStore()
+        if sourceIdentifiers(of: fresh) != sourceIdentifiers(of: current) {
+            shared = storeIncludingDelegateSources(from: fresh)
+        }
+    }
+
+    private struct AccountCheckState {
+        var last: Date?
+        var trailingCheckScheduled = false
+    }
+
+    private enum AccountCheckSlot {
+        case now
+        case after(TimeInterval)
+        case alreadyScheduled
+    }
+
+    private static let accountCheckState = OSAllocatedUnfairLock(initialState: AccountCheckState())
     private static let accountCheckInterval: TimeInterval = 60
 
-    /// Records an account check at `now`, unless one ran within the interval.
-    private static func claimAccountCheck(now: Date) -> Bool {
-        lastAccountCheck.withLock { last in
-            if let last, now.timeIntervalSince(last) < accountCheckInterval { return false }
-            last = now
-            return true
+    /// Claims the account check: now, after the rest of the interval when one ran
+    /// within it, or not at all when that later check is already scheduled.
+    private static func claimAccountCheck(now: Date) -> AccountCheckSlot {
+        accountCheckState.withLock { state in
+            if let last = state.last {
+                let elapsed = now.timeIntervalSince(last)
+                if elapsed < accountCheckInterval {
+                    if state.trailingCheckScheduled { return .alreadyScheduled }
+                    state.trailingCheckScheduled = true
+                    return .after(accountCheckInterval - elapsed)
+                }
+            }
+            state.last = now
+            return .now
         }
     }
 
