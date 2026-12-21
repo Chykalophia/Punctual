@@ -140,6 +140,9 @@ final class GCEventStore: NSObject,
     static let shared = GCEventStore()
     private override init() {
         super.init()
+        // AppAuth's token refreshes and discovery use its own session; give it this
+        // one so they share the bounded offline wait.
+        OIDURLSessionProvider.setSession(Self.session)
         self.authState = restoreAuthState()
         // `didSet` does not run for assignments inside `init`, so delegates and
         // the account address are applied explicitly here.

@@ -263,8 +263,10 @@ final class StatusBarItemController {
             showQuickActionsMenu()
         case .primary:
             // The Join chip is drawn into the title, not a separate control, so it is
-            // hit-tested here. An event-less action (keyboard, VoiceOver) opens the panel.
-            if input != .nonMouse, isActionChipClick() {
+            // hit-tested here. An event-less action with no mouse button down is a
+            // keyboard or VoiceOver activation, which opens the panel.
+            let isPhysicalClick = input != .nonMouse || NSEvent.pressedMouseButtons != 0
+            if isPhysicalClick, isActionChipClick() {
                 joinNextMeeting()
                 return
             }
@@ -307,8 +309,9 @@ final class StatusBarItemController {
               let button = statusItem?.button,
               let window = button.window
         else { return false }
-        // Modified clicks always open the panel, never join.
-        guard NSEvent.modifierFlags.isDisjoint(with: .deviceIndependentFlagsMask) else {
+        // Modified clicks always open the panel, never join. Caps Lock is a state,
+        // not a modifier the user is holding, so it does not count.
+        guard NSEvent.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]) else {
             return false
         }
         let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)

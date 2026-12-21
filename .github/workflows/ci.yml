@@ -155,6 +155,18 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Cache SwiftPM packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build
+            build/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+          key: xcode27-${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Punctual.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            xcode27-${{ runner.os }}-spm-
+
       # Plain `swift test`: coverage is reported by the macos-15 job, and the
       # Makefile's coverage report does not find SwiftPM 6.4's profile data.
       - name: Run SwiftPM logic tests
