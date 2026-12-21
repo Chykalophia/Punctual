@@ -131,3 +131,41 @@ jobs:
           # .build is a dotfile; upload-artifact skips hidden paths otherwise.
           include-hidden-files: true
           retention-days: 7
+
+  # The newest SDK and OS, alongside the macos-15 job above, which keeps the
+  # oldest supported macOS (15) under test. GitHub ships Xcode 27 only as its own
+  # macOS 27 image (label `xcode-27`, Apple silicon), where Xcode.app is the
+  # image's default Xcode 27.
+  build-and-test-latest-sdk:
+    name: Build and Test (Xcode 27, macOS 27)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode
+        run: |
+          ls -1 /Applications | grep '^Xcode' || true
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          xcodebuild -version
+          sw_vers
+          swift --version
+
+      - name: Run SwiftPM logic tests
+        run: make test-logic-quiet
+
+      - name: Run app-hosted tests
+        run: make test-app-quiet
+
+      - name: Upload Xcode result bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Punctual-xcode27.xcresult
+          path: build/coverage/Punctual.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

@@ -130,6 +130,9 @@ final class GCEventStore: NSObject,
         let cfg = URLSessionConfiguration.default
         cfg.httpMaximumConnectionsPerHost = 6
         cfg.waitsForConnectivity          = true
+        // Bounds the wait for connectivity: the default resource timeout is seven
+        // days, so a refresh started offline would otherwise hang that long.
+        cfg.timeoutIntervalForResource    = 120
         return URLSession(configuration: cfg)
     }()
     private var urlSession: URLSession { Self.session }
@@ -343,6 +346,8 @@ final class GCEventStore: NSObject,
             .init(name: "singleEvents", value: "true"),
             .init(name: "orderBy", value: "startTime"),
             .init(name: "eventTypes", value: "default"),
+            // Google's largest page; `fetchJSON` follows `nextPageToken` past it.
+            .init(name: "maxResults", value: "2500"),
             .init(name: "timeMax", value: timeMax),
             .init(name: "timeMin", value: timeMin)
         ]
@@ -496,13 +501,40 @@ final class GCEventStore: NSObject,
     }
 
     // MARK: Networking helper
-    /// Fetches a list endpoint and returns its `items` array.
+    /// Fetches a list endpoint and returns its `items` array, following
+    /// `nextPageToken` across every page.
     private func fetchJSON(_ url: URL, calendarID: String? = nil) async throws -> [[String: Any]] {
-        let root = try await fetchRootJSON(url, calendarID: calendarID)
-        guard let items = root["items"] as? [[String: Any]] else {
-            throw GoogleCalendarError.missingItems(url)
+        var items: [[String: Any]] = []
+        var pageURL = url
+        for _ in 0 ..< Self.maximumPages {
+            let root = try await fetchRootJSON(pageURL, calendarID: calendarID)
+            guard let page = root["items"] as? [[String: Any]] else {
+                throw GoogleCalendarError.missingItems(url)
+            }
+            items += page
+            guard let token = root["nextPageToken"] as? String, !token.isEmpty,
+                  let next = Self.url(url, withPageToken: token)
+            else { return items }
+            pageURL = next
         }
+        PunctualLogger.calendar.warning(
+            "Stopped after \(Self.maximumPages, privacy: .public) pages of \(url.path, privacy: .private)"
+        )
         return items
+    }
+
+    /// Upper bound on pages per list request, so a server that keeps returning
+    /// a token cannot loop forever.
+    private static let maximumPages = 20
+
+    /// `url` with its `pageToken` query item set to `token`.
+    nonisolated static func url(_ url: URL, withPageToken token: String) -> URL? {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var query = comps.queryItems ?? []
+        query.removeAll { $0.name == "pageToken" }
+        query.append(URLQueryItem(name: "pageToken", value: token))
+        comps.queryItems = query
+        return comps.url
     }
 
     /// Fetches an endpoint and returns the raw JSON object, for non-list endpoints such as `/colors`.

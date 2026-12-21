@@ -281,6 +281,33 @@ final class GoogleCalendarParserTests: XCTestCase {
         XCTAssertEqual(queryItems?.first { $0.name == "timeMin" }?.value, "2026-01-01T00:00:00Z")
         XCTAssertEqual(queryItems?.first { $0.name == "timeMax" }?.value, "2026-01-02T00:00:00Z")
     }
+
+    func testEventsURLAsksForGooglesLargestPage() throws {
+        let url = try GCEventStore.eventsURL(
+            calendarID: "primary",
+            timeMin: "2026-01-01T00:00:00Z",
+            timeMax: "2026-01-02T00:00:00Z"
+        )
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(queryItems?.first { $0.name == "maxResults" }?.value, "2500")
+    }
+
+    /// Paging keeps every original parameter and replaces, not repeats, the token.
+    func testPageTokenIsSetOnceAndKeepsTheQuery() throws {
+        let first = try GCEventStore.eventsURL(
+            calendarID: "primary",
+            timeMin: "2026-01-01T00:00:00Z",
+            timeMax: "2026-01-02T00:00:00Z"
+        )
+        let second = try XCTUnwrap(GCEventStore.url(first, withPageToken: "abc"))
+        let third = try XCTUnwrap(GCEventStore.url(second, withPageToken: "def"))
+
+        let items = URLComponents(url: third, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.filter { $0.name == "pageToken" }.map(\.value), ["def"])
+        XCTAssertEqual(items.first { $0.name == "timeMin" }?.value, "2026-01-01T00:00:00Z")
+        XCTAssertEqual(items.first { $0.name == "singleEvents" }?.value, "true")
+        XCTAssertEqual(third.path, first.path)
+    }
     // MARK: - Per-event colour
     //
     // A Google event can override its calendar's colour with a `colorId`.

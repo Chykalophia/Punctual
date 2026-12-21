@@ -244,10 +244,13 @@ final class StatusBarItemController {
     func statusMenuBarAction(sender _: NSStatusItem) {
         let event = NSApp.currentEvent
         let input = Self.clickInput(for: event)
+        // Live state, not the event's: macOS 27 delivers status-item clicks with
+        // empty modifier flags, and a right-click can arrive as an ordinary click.
         let outcome = StatusItemClickPolicy.outcome(
             for: input,
-            controlKeyHeld: event?.modifierFlags.contains(.control) ?? false,
-            pendingDown: pendingStatusItemDown
+            controlKeyHeld: NSEvent.modifierFlags.contains(.control),
+            pendingDown: pendingStatusItemDown,
+            secondaryButtonHeld: NSEvent.pressedMouseButtons & (1 << 1) != 0
         )
         // Must run after acting on every outcome, so a consumed mouse-up clears the
         // pairing and cannot swallow the next click.
@@ -260,8 +263,8 @@ final class StatusBarItemController {
             showQuickActionsMenu()
         case .primary:
             // The Join chip is drawn into the title, not a separate control, so it is
-            // hit-tested here. An event-less click (macOS 27) has no location and opens the panel.
-            if let event, input != .nonMouse, isActionChipClick(event) {
+            // hit-tested here. An event-less action (keyboard, VoiceOver) opens the panel.
+            if input != .nonMouse, isActionChipClick() {
                 joinNextMeeting()
                 return
             }
@@ -295,17 +298,21 @@ final class StatusBarItemController {
         }
     }
 
-    /// Whether `event` landed on the Join chip.
-    private func isActionChipClick(_ event: NSEvent) -> Bool {
+    /// Whether the click being handled landed on the Join chip.
+    ///
+    /// Reads the live pointer and modifiers rather than the event's: on macOS 27 the
+    /// system performs the click at the item's centre with empty modifier flags.
+    private func isActionChipClick() -> Bool {
         guard let hitRect = actionChipHitRect,
               let button = statusItem?.button,
-              button.window != nil
+              let window = button.window
         else { return false }
         // Modified clicks always open the panel, never join.
-        guard event.modifierFlags.isDisjoint(with: .deviceIndependentFlagsMask) else {
+        guard NSEvent.modifierFlags.isDisjoint(with: .deviceIndependentFlagsMask) else {
             return false
         }
-        return hitRect.contains(button.convert(event.locationInWindow, from: nil))
+        let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        return hitRect.contains(button.convert(pointInWindow, from: nil))
     }
 
     /// Opens the dropdown panel with a fresh state snapshot, anchored to the
@@ -566,7 +573,6 @@ final class StatusBarItemController {
         button.image = nil
         button.title = ""
         button.attributedTitle = NSAttributedString(string: "")
-        button.toolTip = nil
         button.alignment = .center
         button.cell?.lineBreakMode = .byTruncatingTail
 
@@ -589,8 +595,11 @@ final class StatusBarItemController {
         if presentation.layout != .none {
             button.attributedTitle = StatusBarTitleRenderer.attributedTitle(for: presentation)
         }
-        if let tooltip = presentation.tooltip {
-            button.toolTip = tooltip
+        // Assigned only when it changes: on macOS 27.2 every toolTip assignment can
+        // leave a stuck tooltip on screen or move it under the pointer, and this
+        // runs at least once a minute.
+        if button.toolTip != presentation.tooltip {
+            button.toolTip = presentation.tooltip
         }
 
         ensureStatusBarButtonIsVisible(button)
@@ -1182,7 +1191,9 @@ enum StatusBarTitleRenderer {
                 string: "\n" + presentation.time,
                 attributes: [
                     NSAttributedString.Key.font: NSFont.systemFont(ofSize: 9),
-                    NSAttributedString.Key.foregroundColor: NSColor.lightGray
+                    // Semantic, not a fixed grey: the menu bar can be light, dark or
+                    // tinted glass, and a fixed light grey vanishes on a light bar.
+                    NSAttributedString.Key.foregroundColor: NSColor.secondaryLabelColor
                 ]
             ))
 
