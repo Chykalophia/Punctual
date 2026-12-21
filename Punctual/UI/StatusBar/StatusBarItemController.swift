@@ -350,7 +350,12 @@ final class StatusBarItemController {
     }
 
     /// Whether the whole status item joins: the user opted in and the chip is showing.
+    /// Whether a plain click anywhere on the item joins. A modified click still opens
+    /// the panel, as it does beside the chip.
     private var joinsOnAnyClick: Bool {
+        guard NSEvent.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]) else {
+            return false
+        }
         actionChipHitRect != nil && Defaults[.menuBarJoinActionWholeItem]
     }
 

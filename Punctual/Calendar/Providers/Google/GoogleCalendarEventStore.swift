@@ -229,10 +229,6 @@ final class GCEventStore: NSObject,
                     self.userEmail = state.userEmail
                     Defaults[.googleTokenClientIdentity] = client.tokenIdentity
                     self.completionPage.setAccountEmail(state.userEmail)
-                    let connected = AppMessage.googleAccountConnected(email: self.userEmail ?? "")
-                    if connected.shouldPresent(onboardingCompleted: Defaults[.onboardingCompleted]) {
-                        AppMessageCenter.shared.post(connected)
-                    }
                     cont.resume()
                 } else {
                     cont.resume(throwing: Self.authorizationError(error))
@@ -250,6 +246,11 @@ final class GCEventStore: NSObject,
             handler.cancelHTTPListener()
             redirectHandler = nil
             try await signIn(forcePrompt: true)
+            return
+        }
+        let connected = AppMessage.googleAccountConnected(email: userEmail ?? "")
+        if connected.shouldPresent(onboardingCompleted: Defaults[.onboardingCompleted]) {
+            AppMessageCenter.shared.post(connected)
         }
     }
 

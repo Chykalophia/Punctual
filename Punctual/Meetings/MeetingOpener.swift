@@ -381,11 +381,15 @@ enum GoogleMeetPWALauncher {
         configuration.arguments = arguments
         configuration.createsNewApplicationInstance = true
         configuration.activates = true
+        // Launch Services reports a failure only after this returns, too late for the
+        // caller's fallback, so the failure is shown to the user here.
+        let appName = bundleURL.deletingPathExtension().lastPathComponent
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
             guard let error else { return }
             PunctualLogger.lifecycle.error(
-                "Could not launch \(bundleURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                "Could not launch \(appName, privacy: .public): \(error.localizedDescription, privacy: .public)"
             )
+            AppMessageCenter.shared.post(.browserUnavailable(name: appName))
         }
     }
 
