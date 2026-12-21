@@ -123,11 +123,9 @@ func hexStringToUIColor(hex: String) -> NSColor {
 }
 
 func getInstallationDate() -> Date? {
-    let urlToDocumentsFolder: URL? = FileManager.default.urls(
-        for: .documentDirectory, in: .userDomainMask
-    ).last
-    return try? FileManager.default.attributesOfItem(atPath: (urlToDocumentsFolder?.path)!)[
-        .creationDate] as? Date
+    guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).last
+    else { return nil }
+    return try? FileManager.default.attributesOfItem(atPath: documents.path)[.creationDate] as? Date
 }
 
 /*

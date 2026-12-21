@@ -637,6 +637,19 @@ final class ProviderOpeningPolicyTests: BaseTestCase {
         )
     }
 
+    func test_appBundleURLFindsTheBundleAroundAnExecutable() {
+        XCTAssertEqual(
+            GoogleMeetPWALauncher.appBundleURL(
+                containing: URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+            )?.path,
+            "/Applications/Google Chrome.app"
+        )
+        XCTAssertNil(GoogleMeetPWALauncher.appBundleURL(containing: URL(fileURLWithPath: "/usr/local/bin/firefox")))
+        XCTAssertNil(
+            GoogleMeetPWALauncher.appBundleURL(containing: URL(fileURLWithPath: "/Applications/Tool/Contents/MacOS/tool"))
+        )
+    }
+
     func test_googleMeetPWALaunchFailureReturnsFalse() {
         let plan = GoogleMeetPWAOpenPlan(
             executableURL: URL(fileURLWithPath: "/missing/chrome"),

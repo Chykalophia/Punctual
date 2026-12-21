@@ -45,6 +45,8 @@ struct StatusBarDependencies {
     /// snapshot, the panel's handlers and the status-item button's rect in screen coordinates.
     var openDropdownPanel: @MainActor (StatusBarMenuState, DropdownPanelHandlers, NSRect) -> Void =
         { _, _, _ in }
+    /// Closes the dropdown panel if it is open.
+    var closeDropdownPanel: @MainActor () -> Void = {}
     var openCalendar: @MainActor () -> Void = {}
     var openWorldClock: @MainActor () -> Void = {}
     var openCameraPreview: @MainActor (MBEvent?) -> Void = { _ in }
@@ -125,6 +127,41 @@ final class StatusBarItemController {
 
         setupDefaultsObservers()
         setupKeyboardShortcuts()
+        expandedInterface = StatusItemExpandedInterface.attach(to: statusItem) { [weak self] in
+            self?.expandedInterfaceDidBegin()
+        } onEnd: { [weak self] in
+            self?.expandedInterfaceDidEnd()
+        }
+    }
+
+    /// macOS 27's expanded-interface bridge, or `nil` before macOS 27 or when the
+    /// API is missing. While attached, the system routes left clicks here instead of
+    /// to the button action, and draws the item's selected state itself.
+    private var expandedInterface: StatusItemExpandedInterface?
+
+    /// Whether the dropdown panel is on screen, as last reported by the window coordinator.
+    private var isDropdownPanelOpen = false
+
+    /// A left click on macOS 27, delivered as the start of an expanded-interface session.
+    private func expandedInterfaceDidBegin() {
+        if NSEvent.modifierFlags.contains(.control) || NSEvent.pressedMouseButtons & (1 << 1) != 0 {
+            expandedInterface?.cancelSession()
+            showQuickActionsMenu()
+            return
+        }
+        handlePrimaryClick(event: NSApp.currentEvent, input: .leftMouseDown)
+        // Nothing opened (a join, or the click that closed the panel): end the session
+        // so the system stops drawing the item as selected.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isDropdownPanelOpen else { return }
+            self.expandedInterface?.cancelSession()
+        }
+    }
+
+    /// The system ended the session (click elsewhere, Escape, another menu opening).
+    private func expandedInterfaceDidEnd() {
+        guard isDropdownPanelOpen else { return }
+        dependencies.closeDropdownPanel()
     }
 
     private func setupDefaultsObservers() {
@@ -262,16 +299,21 @@ final class StatusBarItemController {
         case .secondary:
             showQuickActionsMenu()
         case .primary:
-            // The Join chip is drawn into the title, not a separate control, so it is
-            // hit-tested here. An event-less action with no mouse button down is a
-            // keyboard or VoiceOver activation, which opens the panel.
-            let isPhysicalClick = input != .nonMouse || NSEvent.pressedMouseButtons != 0
-            if isPhysicalClick, isActionChipClick(event) {
-                joinNextMeeting()
-                return
-            }
-            toggleDropdownPanel()
+            handlePrimaryClick(event: event, input: input)
         }
+    }
+
+    /// Joins (Join chip, or anywhere when that setting is on) or toggles the panel.
+    private func handlePrimaryClick(event: NSEvent?, input: StatusItemClickPolicy.Input) {
+        // The Join chip is drawn into the title, not a separate control, so it is
+        // hit-tested here. An event-less action with no mouse button down is a
+        // keyboard or VoiceOver activation, which opens the panel.
+        let isPhysicalClick = input != .nonMouse || NSEvent.pressedMouseButtons != 0
+        if isPhysicalClick, joinsOnAnyClick || isActionChipClick(event) {
+            joinNextMeeting()
+            return
+        }
+        toggleDropdownPanel()
     }
 
     /// The button whose mouse-down `statusMenuBarAction` acted on and whose
@@ -295,9 +337,21 @@ final class StatusBarItemController {
     /// Deferred one run-loop turn, because the button's own click tracking would
     /// overwrite a state set during the click that opened or closed the panel.
     func setStatusItemHighlighted(_ highlighted: Bool) {
+        isDropdownPanelOpen = highlighted
+        if let expandedInterface {
+            // macOS 27 ignores `highlight(_:)`; the session is what draws the item
+            // selected, so closing the panel ends it.
+            if !highlighted { expandedInterface.cancelSession() }
+            return
+        }
         DispatchQueue.main.async { [weak self] in
             self?.statusItem?.button?.highlight(highlighted)
         }
+    }
+
+    /// Whether the whole status item joins: the user opted in and the chip is showing.
+    private var joinsOnAnyClick: Bool {
+        actionChipHitRect != nil && Defaults[.menuBarJoinActionWholeItem]
     }
 
     /// Whether the click being handled landed on the Join chip.
@@ -939,12 +993,13 @@ final class StatusBarItemController {
         openReminderInApp(reminder)
     }
 
+    /// Opens the reminder in Reminders, or just Reminders when the deep link fails.
     func openReminderInApp(_ reminder: MBReminder) {
-        if let deepLink = URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.id)") {
-            NSWorkspace.shared.open(deepLink)
-        } else if let appURL = NSWorkspace.shared.urlForApplication(
-            withBundleIdentifier: "com.apple.reminders"
-        ) {
+        if let deepLink = URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.id)"),
+           NSWorkspace.shared.open(deepLink) {
+            return
+        }
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.reminders") {
             NSWorkspace.shared.open(appURL)
         }
     }
@@ -1255,4 +1310,73 @@ private func statusBarCalendar() -> Calendar {
 struct ReminderSnoozeCommand {
     let reminderID: String
     let option: ReminderSnoozeOption
+}
+
+/// Bridges macOS 27's `NSStatusItem.expandedInterfaceDelegate`.
+///
+/// On macOS 27 a status item that shows its own window is drawn selected only while
+/// an expanded-interface session runs, and `highlight(_:)` does nothing. The system
+/// starts a session on a left click and tells the delegate. The API is reached by
+/// name at run time, as other apps do, so this builds with any SDK and stays off
+/// wherever the API is missing.
+///
+/// Turn it off with `defaults write com.chykalophia.Punctual
+/// statusItemExpandedInterfaceDisabled -bool true` if it misbehaves.
+@MainActor
+final class StatusItemExpandedInterface: NSObject {
+    private static let protocolName = "NSStatusItemExpandedInterfaceDelegate"
+    private static let delegateKey = "expandedInterfaceDelegate"
+    private static let sessionKey = "expandedInterfaceSession"
+    private static let disabledDefaultsKey = "statusItemExpandedInterfaceDisabled"
+
+    private weak var statusItem: NSStatusItem?
+    private let onBegin: () -> Void
+    private let onEnd: () -> Void
+
+    private init(statusItem: NSStatusItem, onBegin: @escaping () -> Void, onEnd: @escaping () -> Void) {
+        self.statusItem = statusItem
+        self.onBegin = onBegin
+        self.onEnd = onEnd
+        super.init()
+    }
+
+    /// Becomes `statusItem`'s expanded-interface delegate, or returns `nil` when the
+    /// OS lacks the API or it is turned off.
+    static func attach(
+        to statusItem: NSStatusItem,
+        onBegin: @escaping () -> Void,
+        onEnd: @escaping () -> Void
+    ) -> StatusItemExpandedInterface? {
+        guard #available(macOS 27, *) else { return nil }
+        guard !UserDefaults.standard.bool(forKey: disabledDefaultsKey),
+              let proto = objc_getProtocol(protocolName),
+              statusItem.responds(to: NSSelectorFromString("setExpandedInterfaceDelegate:"))
+        else { return nil }
+        if !class_conformsToProtocol(StatusItemExpandedInterface.self, proto) {
+            guard class_addProtocol(StatusItemExpandedInterface.self, proto) else { return nil }
+        }
+        let bridge = StatusItemExpandedInterface(statusItem: statusItem, onBegin: onBegin, onEnd: onEnd)
+        statusItem.setValue(bridge, forKey: delegateKey)
+        PunctualLogger.lifecycle.info("Status item uses the macOS 27 expanded interface session")
+        return bridge
+    }
+
+    /// Ends the current session, if any, so the item stops being drawn selected.
+    func cancelSession() {
+        guard let session = statusItem?.value(forKey: Self.sessionKey) as? NSObject else { return }
+        let cancel = NSSelectorFromString("cancel")
+        if session.responds(to: cancel) {
+            session.perform(cancel)
+        }
+    }
+
+    @objc(statusItem:didBeginExpandedInterfaceSession:)
+    func statusItem(_: NSStatusItem, didBeginExpandedInterfaceSession _: Any) {
+        onBegin()
+    }
+
+    @objc(statusItemDidEndExpandedInterfaceSession:animated:)
+    func statusItemDidEndExpandedInterfaceSession(_: NSStatusItem, animated _: Bool) {
+        onEnd()
+    }
 }

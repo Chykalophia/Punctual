@@ -123,7 +123,6 @@ final class GCEventStore: NSObject,
     /// Google's event colour palette, cached for the run as Google's `/colors` docs request.
     private var cachedPalette: GoogleColorPalette?
 
-    private var signInTask: Task<Void, Error>?
     private var refreshTask: Task<String, Error>?
 
     private static let session: URLSession = {
@@ -242,6 +241,16 @@ final class GCEventStore: NSObject,
             self.currentAuthorizationFlow = session
             handler.currentAuthorizationFlow = session
         }
+
+        // Google leaves out the refresh token when the account had already granted
+        // access. Ask for consent again now, while the user is signing in: without
+        // a refresh token the session lapses within the hour, and background
+        // refreshes never start a sign-in themselves.
+        if !forcePrompt, authState?.refreshToken == nil {
+            handler.cancelHTTPListener()
+            redirectHandler = nil
+            try await signIn(forcePrompt: true)
+        }
     }
 
     /// Drops any stored session that belongs to a different OAuth client.
@@ -283,8 +292,6 @@ final class GCEventStore: NSObject,
     }
 
     func cancelPendingOperations() {
-        signInTask?.cancel()
-        signInTask = nil
         refreshTask?.cancel()
         refreshTask = nil
 
@@ -300,7 +307,7 @@ final class GCEventStore: NSObject,
     func refreshSources() async {}
 
     func fetchAllCalendars() async throws -> [MBCalendar] {
-        try await ensureSignedIn()
+        try ensureSignedIn()
 
         let url = URL(string: "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250&showHidden=true")!
         let items = try await fetchJSON(url)
@@ -364,7 +371,7 @@ final class GCEventStore: NSObject,
     func fetchEventsForDateRange(for calendars: [MBCalendar],
                                  from: Date,
                                  to: Date) async throws -> [MBEvent] {
-        try await ensureSignedIn()
+        try ensureSignedIn()
         var result: [MBEvent] = []
         var forbiddenErrors: [Error] = []
         var successfulCalendars = 0
@@ -396,20 +403,15 @@ final class GCEventStore: NSObject,
     }
 
     // MARK: - Private helpers
-    private func ensureSignedIn() async throws {
-        if Self.hasReusableSession(authState) {
-            return
+    /// Throws unless there is a session that can refresh itself.
+    ///
+    /// Never starts a sign-in: fetches run on a timer, and a sign-in opens the
+    /// browser. `AuthError.notSignedIn` surfaces as Reconnect in the menu and
+    /// Preferences, and only the user's own connect starts a sign-in.
+    private func ensureSignedIn() throws {
+        guard Self.hasReusableSession(authState) else {
+            throw AuthError.notSignedIn
         }
-
-        let forceConsent = authState?.refreshToken == nil
-        if let running = signInTask { return try await running.value }
-
-        let task = Task {
-            try await signIn(forcePrompt: forceConsent)
-        }
-        signInTask = task
-        defer { signInTask = nil }
-        try await task.value
     }
 
     nonisolated static func hasReusableSession(_ state: OIDAuthState?) -> Bool {

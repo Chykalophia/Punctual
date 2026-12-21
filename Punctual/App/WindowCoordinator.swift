@@ -292,6 +292,11 @@ final class WindowCoordinator {
     /// Whether the dropdown panel is on screen; lets a deep link open it without toggling.
     var isDropdownPanelOpen: Bool { dropdownPanel != nil }
 
+    /// Closes the dropdown panel if it is open.
+    func closeDropdownPanel() {
+        dropdownPanel?.close()
+    }
+
     /// Called with `true` when the dropdown panel appears and `false` when it closes.
     var onDropdownPanelVisibilityChange: (@MainActor (Bool) -> Void)?
 
@@ -379,7 +384,7 @@ final class WindowCoordinator {
         }
 
         // Accessory app: activate before keying so the panel takes keyboard focus.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -480,7 +485,7 @@ final class WindowCoordinator {
             DispatchQueue.main.async { self?.dropdownInspector = nil }
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -490,7 +495,7 @@ final class WindowCoordinator {
     /// Opens the debug harness, or brings it forward if it is already open.
     func openDebugHarnessWindow(handlers: DebugHarnessHandlers) {
         if let existing = debugHarness {
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             existing.makeKeyAndOrderFront(nil)
             return
         }
@@ -512,7 +517,7 @@ final class WindowCoordinator {
             DispatchQueue.main.async { self?.debugHarness = nil }
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
 
         debugHarness = window
@@ -535,7 +540,7 @@ final class WindowCoordinator {
             if calendarWindow.isMiniaturized {
                 calendarWindow.deminiaturize(nil)
             }
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            NSApp.activate()
             calendarWindow.makeKeyAndOrderFront(nil)
             calendarWindow.orderFrontRegardless()
             return
@@ -562,7 +567,7 @@ final class WindowCoordinator {
         controller.showWindow(self)
         window.center()
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -575,7 +580,7 @@ final class WindowCoordinator {
             if worldClockWindow.isMiniaturized {
                 worldClockWindow.deminiaturize(nil)
             }
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            NSApp.activate()
             worldClockWindow.makeKeyAndOrderFront(nil)
             worldClockWindow.orderFrontRegardless()
             return
@@ -601,7 +606,7 @@ final class WindowCoordinator {
         controller.showWindow(self)
         window.center()
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -615,7 +620,7 @@ final class WindowCoordinator {
             if cameraPreviewWindow.isMiniaturized {
                 cameraPreviewWindow.deminiaturize(nil)
             }
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            NSApp.activate()
             cameraPreviewWindow.makeKeyAndOrderFront(nil)
             cameraPreviewWindow.orderFrontRegardless()
             return
@@ -644,7 +649,7 @@ final class WindowCoordinator {
         controller.showWindow(self)
         window.center()
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -679,7 +684,7 @@ final class WindowCoordinator {
         controller.showWindow(self)
         window.center()
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -713,7 +718,7 @@ final class WindowCoordinator {
         window.level = CommandBarWindowPresentationPolicy.level
         positionCommandBar(window)
 
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
@@ -767,7 +772,7 @@ final class WindowCoordinator {
         onboardingWindow.center()
         // Accessory app: without activating, the window isn't key and accent buttons
         // render without their fill.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         onboardingWindow.makeKeyAndOrderFront(nil)
         // `activate` is async for an accessory app, so force the initial ordering.
         onboardingWindow.orderFrontRegardless()
@@ -792,7 +797,7 @@ final class WindowCoordinator {
 
         changelogWindow.level = ChangelogWindowPresentationPolicy.level
         changelogWindow.center()
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         changelogWindow.makeKeyAndOrderFront(nil)
         changelogWindow.orderFrontRegardless()
     }
@@ -830,7 +835,7 @@ final class WindowCoordinator {
         controller.showWindow(self)
 
         window.setFrame(screenFrame, display: true)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
     }
@@ -848,7 +853,7 @@ final class WindowCoordinator {
             if preferencesWindow.isMiniaturized {
                 preferencesWindow.deminiaturize(nil)
             }
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            NSApp.activate()
             preferencesWindow.makeKeyAndOrderFront(nil)
             // `activate` is async for an accessory app, so force the window to the front.
             preferencesWindow.orderFrontRegardless()
@@ -916,7 +921,7 @@ final class WindowCoordinator {
             window.saveFrame(usingName: Self.preferencesFrameAutosaveName)
         }
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         // `activate` is async for an accessory app, so force the window to the front.
         window.orderFrontRegardless()

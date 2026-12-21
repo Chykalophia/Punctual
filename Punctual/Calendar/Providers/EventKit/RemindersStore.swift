@@ -31,11 +31,7 @@ final class RemindersStore: Sendable {
     }
 
     static func isGranted(_ status: EKAuthorizationStatus) -> Bool {
-        if #available(macOS 14, *) {
-            return status == .fullAccess
-        } else {
-            return status == .authorized
-        }
+        status == .fullAccess
     }
 
     /// Whether access was denied or restricted, so requesting again will not prompt.
@@ -57,11 +53,7 @@ final class RemindersStore: Sendable {
                 continuation.resume(returning: granted)
             }
 
-            if #available(macOS 14, *) {
-                store.requestFullAccessToReminders(completion: handler)
-            } else {
-                store.requestAccess(to: .reminder, completion: handler)
-            }
+            store.requestFullAccessToReminders(completion: handler)
         }
     }
 

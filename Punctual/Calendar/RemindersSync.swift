@@ -59,7 +59,9 @@ final class RemindersSync: ObservableObject {
         let manualPub = refreshSubject.eraseToAnyPublisher()
 
         Publishers.Merge4(storeChangedPub, defaultsPub, timerPub, manualPub)
-            .throttle(for: .milliseconds(200), scheduler: RunLoop.main, latest: false)
+            // `latest: true` so the last signal of a burst still refreshes; with `false`
+            // a change arriving mid-window was dropped until the periodic timer.
+            .throttle(for: .milliseconds(200), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] in self?.refresh() }
             .store(in: &cancellables)
     }

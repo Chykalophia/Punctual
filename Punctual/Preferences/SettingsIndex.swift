@@ -285,6 +285,14 @@ enum SettingsIndex {
             synonyms: ["join", "button", "cta", "call to action", "chip", "click", "minutes before", "lead time"]
         ),
         SettingsIndexEntry(
+            id: "menubar.join_action_whole_item",
+            tab: .menuBar,
+            labelKey: "preferences_menubar_join_action_whole_item_toggle",
+            helpKey: "preferences_menubar_join_action_whole_item_help",
+            defaultsKeys: ["menuBarJoinActionWholeItem"],
+            synonyms: ["join", "one click", "single click", "directly", "skip dropdown", "open meeting"]
+        ),
+        SettingsIndexEntry(
             id: "menubar.quiet",
             tab: .menuBar,
             labelKey: "preferences_menubar_quiet_toggle",

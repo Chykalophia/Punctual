@@ -359,10 +359,46 @@ enum GoogleMeetPWALauncher {
     }
 
     private static func runProcess(_ plan: GoogleMeetPWAOpenPlan) throws {
-        let process = Process()
-        process.executableURL = plan.executableURL
-        process.arguments = plan.arguments
-        try process.run()
+        try launchApplication(executable: plan.executableURL, arguments: plan.arguments)
+    }
+
+    /// Starts an executable with arguments, through Launch Services when it lives in
+    /// an app bundle.
+    ///
+    /// A child started with `Process` inherits Punctual's App Sandbox, which Chrome
+    /// cannot run under. Launch Services starts it as its own app instead. A new
+    /// instance is requested so the arguments are delivered; Chrome hands them to its
+    /// running instance and exits, as it does when started from a shell.
+    static func launchApplication(executable: URL, arguments: [String]) throws {
+        guard let bundleURL = appBundleURL(containing: executable) else {
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = arguments
+            try process.run()
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = arguments
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
+            guard let error else { return }
+            PunctualLogger.lifecycle.error(
+                "Could not launch \(bundleURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    /// The `.app` bundle whose `Contents/MacOS` holds `executable`, if any.
+    static func appBundleURL(containing executable: URL) -> URL? {
+        let macOSDir = executable.deletingLastPathComponent()
+        let contents = macOSDir.deletingLastPathComponent()
+        let bundle = contents.deletingLastPathComponent()
+        guard macOSDir.lastPathComponent == "MacOS",
+              contents.lastPathComponent == "Contents",
+              bundle.pathExtension == "app"
+        else { return nil }
+        return bundle
     }
 }
 

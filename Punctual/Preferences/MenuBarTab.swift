@@ -40,6 +40,7 @@ struct MenuBarTab: View {
     // Join chip.
     @Default(.menuBarShowJoinAction) private var menuBarShowJoinAction
     @Default(.menuBarJoinActionLeadMinutes) private var menuBarJoinActionLeadMinutes
+    @Default(.menuBarJoinActionWholeItem) private var menuBarJoinActionWholeItem
 
     @State private var gearOpenBlock: MenuBarTokenKind?
 
@@ -410,6 +411,13 @@ struct MenuBarTab: View {
                 example: "preferences_menubar_join_action_example".loco(),
                 isEnabled: menuBarShowJoinAction
             )
+
+            Toggle(
+                "preferences_menubar_join_action_whole_item_toggle".loco(),
+                isOn: $menuBarJoinActionWholeItem
+            )
+            .disabled(!menuBarShowJoinAction)
+            .annotation("preferences_menubar_join_action_whole_item_help")
         }
     }
 

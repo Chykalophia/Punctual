@@ -10,6 +10,7 @@
 //
 import Defaults
 import EventKit
+import os
 
 // Ref: https://stackoverflow.com/a/66074963
 extension EKParticipant {
@@ -21,34 +22,60 @@ extension EKParticipant {
 extension EKEventStore: @unchecked @retroactive Sendable {}
 
 extension EKEventStore: AuthenticatedEventStore {
-    nonisolated(unsafe) static var shared = EKEventStore()
+    /// The store every EventKit read goes through.
+    ///
+    /// Behind a lock: it is replaced from EventKit's callback queue while detached
+    /// fetch tasks read it.
+    static var shared: EKEventStore {
+        get { sharedStore.withLock { $0 } }
+        set { sharedStore.withLock { $0 = newValue } }
+    }
+
+    private static let sharedStore = OSAllocatedUnfairLock(initialState: EKEventStore())
+
+    /// A store over every account's sources, delegated (shared Exchange) ones included,
+    /// which a plain `EKEventStore()` leaves out.
+    static func storeIncludingDelegateSources(from base: EKEventStore) -> EKEventStore {
+        EKEventStore(sources: base.sources + base.delegateSources)
+    }
+
+    /// Identifiers of every source `store` covers, delegated ones included.
+    private static func sourceIdentifiers(of store: EKEventStore) -> Set<String> {
+        Set((store.sources + store.delegateSources).map(\.sourceIdentifier))
+    }
 
     public func signIn(forcePrompt: Bool = false) async throws {
         try await withCheckedThrowingContinuation { cont in
             let handler: @Sendable (Bool, (any Error)?) -> Void = { granted, error in
                 if granted {
-                    var sources = EKEventStore.shared.sources
-                    sources.append(contentsOf: EKEventStore.shared.delegateSources)
-
-                    EKEventStore.shared = EKEventStore(sources: sources)
+                    EKEventStore.shared = EKEventStore.storeIncludingDelegateSources(from: EKEventStore.shared)
                     cont.resume()
                 } else { cont.resume(throwing: error ?? NSError(domain: "EKEventStore", code: 0)) }
             }
 
-            if #available(macOS 14, *) {
-                EKEventStore.shared.requestFullAccessToEvents(completion: handler)
-            } else {
-                EKEventStore.shared.requestAccess(to: .event, completion: handler)
-            }
+            EKEventStore.shared.requestFullAccessToEvents(completion: handler)
         }
     }
 
     public func signOut() async {}
 
+    /// Refreshes the store, and rebuilds it when an account was added or removed:
+    /// a store made from a list of sources never picks up a new one by itself.
     public func refreshSources() async {
         await Task.detached(priority: .userInitiated) {
-            EKEventStore.shared.refreshSourcesIfNecessary()
+            let current = EKEventStore.shared
+            current.refreshSourcesIfNecessary()
+            guard EKEventStore.isAccessGranted else { return }
+            let fresh = EKEventStore()
+            if EKEventStore.sourceIdentifiers(of: fresh) != EKEventStore.sourceIdentifiers(of: current) {
+                EKEventStore.shared = EKEventStore.storeIncludingDelegateSources(from: fresh)
+            }
         }.value
+    }
+
+    /// Whether Punctual can read events.
+    private static var isAccessGranted: Bool {
+        EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
     public func fetchAllCalendars() async throws -> [MBCalendar] {

@@ -8,7 +8,6 @@
 
 import AppIntents
 
-@available(macOS 13.0, *)
 enum EventDetailsTypeAppEnum: String, AppEnum {
     case title
     case startDate
@@ -37,7 +36,6 @@ enum EventDetailsTypeAppEnum: String, AppEnum {
     ]
 }
 
-@available(macOS 13.0, *)
 enum EventDetailsValueFormatter {
     static func value(for type: EventDetailsTypeAppEnum, event: MBEvent) -> String? {
         switch type {
@@ -66,7 +64,6 @@ enum EventDetailsValueFormatter {
     }
 }
 
-@available(macOS 13.0, *)
 struct GetNearestEventDetails: AppIntent {
     static let title: LocalizedStringResource = "Get Nearest Event Details"
     static let description = IntentDescription(
@@ -95,7 +92,6 @@ struct GetNearestEventDetails: AppIntent {
     }
 }
 
-@available(macOS 13.0, *)
 struct JoinNearestMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Join Nearest Meeting"
     static let description = IntentDescription("Join the nearest (current or next) event meeting.")
@@ -108,7 +104,6 @@ struct JoinNearestMeetingIntent: AppIntent {
     }
 }
 
-@available(macOS 13.0, *)
 struct DismissNearestMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Dismiss Nearest Meeting"
     static let description = IntentDescription(

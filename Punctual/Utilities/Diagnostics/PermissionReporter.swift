@@ -29,24 +29,14 @@ enum PermissionReporter {
     }
 
     /// Current EventKit calendar authorization as a `PermissionSnapshot.CalendarAccess`, so callers
-    /// can gate on `.notDetermined` without importing EventKit or handling the macOS 14 enum split.
+    /// can gate on `.notDetermined` without importing EventKit.
     static func calendarAuthorizationStatus() -> PermissionSnapshot.CalendarAccess {
-        if #available(macOS 14, *) {
-            switch EKEventStore.authorizationStatus(for: .event) {
-            case .notDetermined: return .notDetermined
-            case .restricted: return .restricted
-            case .denied: return .denied
-            case .fullAccess, .writeOnly: return .authorized
-            @unknown default: return .notDetermined
-            }
-        } else {
-            switch EKEventStore.authorizationStatus(for: .event) {
-            case .notDetermined: return .notDetermined
-            case .restricted: return .restricted
-            case .denied: return .denied
-            case .authorized, .fullAccess, .writeOnly: return .authorized
-            @unknown default: return .notDetermined
-            }
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: return .notDetermined
+        case .restricted: return .restricted
+        case .denied: return .denied
+        case .fullAccess, .writeOnly: return .authorized
+        @unknown default: return .notDetermined
         }
     }
 

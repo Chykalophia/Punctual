@@ -127,6 +127,9 @@ extension Defaults.Keys {
     // Minutes before start at which the Join chip appears; 0 means only while the
     // meeting runs. Independent of `eventActionHighlightMinutes`.
     static let menuBarJoinActionLeadMinutes = Key<Int>("menuBarJoinActionLeadMinutes", default: 2)
+    // While the Join chip shows, a click anywhere on the status item joins instead
+    // of opening the dropdown. Off keeps the chip as the only join target.
+    static let menuBarJoinActionWholeItem = Key<Bool>("menuBarJoinActionWholeItem", default: false)
 
     // World-clock panel zones, as time-zone identifiers.
     static let worldClockPanelZones = Key<[String]>(

@@ -282,11 +282,7 @@ final class CameraPreviewController: NSObject, ObservableObject,
     }
 
     nonisolated private static func discoverVideoDevices() -> [AVCaptureDevice] {
-        var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
-        if #available(macOS 14.0, *) {
-            types.append(.external)
-            types.append(.continuityCamera)
-        }
+        let types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external, .continuityCamera]
         let discovery = AVCaptureDevice.DiscoverySession(
             deviceTypes: types,
             mediaType: .video,
@@ -302,14 +298,11 @@ final class CameraPreviewController: NSObject, ObservableObject,
     }
 
     nonisolated private static func discoverAudioDevices() -> [AVCaptureDevice] {
-        var devices: [AVCaptureDevice] = []
-        if #available(macOS 14.0, *) {
-            devices = AVCaptureDevice.DiscoverySession(
-                deviceTypes: [.microphone],
-                mediaType: .audio,
-                position: .unspecified
-            ).devices
-        }
+        var devices = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone],
+            mediaType: .audio,
+            position: .unspecified
+        ).devices
         if let fallback = AVCaptureDevice.default(for: .audio),
             !devices.contains(where: { $0.uniqueID == fallback.uniqueID }) {
             devices.insert(fallback, at: 0)
