@@ -106,7 +106,7 @@ final class SoftwareUpdater: NSObject, ObservableObject {
     /// not open behind other apps.
     func checkForUpdates() {
         guard let controller else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         controller.checkForUpdates(nil)
     }
 

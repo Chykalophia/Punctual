@@ -44,7 +44,7 @@ struct BrowserConfigView: View {
                             self.browser = browser
                             self.showingAlert = true
                         }) {
-                            Image(nsImage: NSImage(named: NSImage.stopProgressFreestandingTemplateName)!)
+                            Image(systemName: "xmark.circle.fill")
                         }.buttonStyle(PlainButtonStyle())
                     }.padding(3)
                 }

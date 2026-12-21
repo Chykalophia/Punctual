@@ -10,6 +10,7 @@
 //
 import Defaults
 import EventKit
+import os
 
 // Ref: https://stackoverflow.com/a/66074963
 extension EKParticipant {
@@ -21,34 +22,115 @@ extension EKParticipant {
 extension EKEventStore: @unchecked @retroactive Sendable {}
 
 extension EKEventStore: AuthenticatedEventStore {
-    nonisolated(unsafe) static var shared = EKEventStore()
+    /// The store every EventKit read goes through.
+    ///
+    /// Behind a lock: it is replaced from EventKit's callback queue while detached
+    /// fetch tasks read it.
+    static var shared: EKEventStore {
+        get { sharedStore.withLock { $0 } }
+        set { sharedStore.withLock { $0 = newValue } }
+    }
+
+    private static let sharedStore = OSAllocatedUnfairLock(initialState: EKEventStore())
+
+    /// A store over every account's sources, delegated (shared Exchange) ones included,
+    /// which a plain `EKEventStore()` leaves out.
+    static func storeIncludingDelegateSources(from base: EKEventStore) -> EKEventStore {
+        EKEventStore(sources: base.sources + base.delegateSources)
+    }
+
+    /// Identifiers of every source `store` covers, delegated ones included.
+    private static func sourceIdentifiers(of store: EKEventStore) -> Set<String> {
+        Set((store.sources + store.delegateSources).map(\.sourceIdentifier))
+    }
 
     public func signIn(forcePrompt: Bool = false) async throws {
         try await withCheckedThrowingContinuation { cont in
             let handler: @Sendable (Bool, (any Error)?) -> Void = { granted, error in
                 if granted {
-                    var sources = EKEventStore.shared.sources
-                    sources.append(contentsOf: EKEventStore.shared.delegateSources)
-
-                    EKEventStore.shared = EKEventStore(sources: sources)
+                    EKEventStore.shared = EKEventStore.storeIncludingDelegateSources(from: EKEventStore.shared)
                     cont.resume()
                 } else { cont.resume(throwing: error ?? NSError(domain: "EKEventStore", code: 0)) }
             }
 
-            if #available(macOS 14, *) {
-                EKEventStore.shared.requestFullAccessToEvents(completion: handler)
-            } else {
-                EKEventStore.shared.requestAccess(to: .event, completion: handler)
-            }
+            EKEventStore.shared.requestFullAccessToEvents(completion: handler)
         }
     }
 
     public func signOut() async {}
 
+    /// Refreshes the store, and rebuilds it when an account was added or removed:
+    /// a store made from a list of sources never picks up a new one by itself.
+    ///
+    /// The account check builds a second store, so it runs at most once a minute;
+    /// store-change notifications can arrive in bursts. A request inside that minute
+    /// is not dropped: one check runs when the minute is up.
     public func refreshSources() async {
         await Task.detached(priority: .userInitiated) {
             EKEventStore.shared.refreshSourcesIfNecessary()
+            guard EKEventStore.isAccessGranted else { return }
+            switch EKEventStore.claimAccountCheck(now: Date()) {
+            case .now:
+                EKEventStore.rebuildIfAccountsChanged()
+            case .after(let delay):
+                Task.detached(priority: .utility) {
+                    try? await Task.sleep(for: .seconds(delay))
+                    EKEventStore.accountCheckState.withLock { state in
+                        state.last = Date()
+                        state.trailingCheckScheduled = false
+                    }
+                    EKEventStore.rebuildIfAccountsChanged()
+                }
+            case .alreadyScheduled:
+                break
+            }
         }.value
+    }
+
+    /// Swaps in a store over the current accounts when they differ from the store's.
+    private static func rebuildIfAccountsChanged() {
+        guard isAccessGranted else { return }
+        let current = shared
+        let fresh = EKEventStore()
+        if sourceIdentifiers(of: fresh) != sourceIdentifiers(of: current) {
+            shared = storeIncludingDelegateSources(from: fresh)
+        }
+    }
+
+    private struct AccountCheckState {
+        var last: Date?
+        var trailingCheckScheduled = false
+    }
+
+    private enum AccountCheckSlot {
+        case now
+        case after(TimeInterval)
+        case alreadyScheduled
+    }
+
+    private static let accountCheckState = OSAllocatedUnfairLock(initialState: AccountCheckState())
+    private static let accountCheckInterval: TimeInterval = 60
+
+    /// Claims the account check: now, after the rest of the interval when one ran
+    /// within it, or not at all when that later check is already scheduled.
+    private static func claimAccountCheck(now: Date) -> AccountCheckSlot {
+        accountCheckState.withLock { state in
+            if let last = state.last {
+                let elapsed = now.timeIntervalSince(last)
+                if elapsed < accountCheckInterval {
+                    if state.trailingCheckScheduled { return .alreadyScheduled }
+                    state.trailingCheckScheduled = true
+                    return .after(accountCheckInterval - elapsed)
+                }
+            }
+            state.last = now
+            return .now
+        }
+    }
+
+    /// Whether Punctual can read events.
+    private static var isAccessGranted: Bool {
+        EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
     public func fetchAllCalendars() async throws -> [MBCalendar] {
@@ -75,17 +157,19 @@ extension EKEventStore: AuthenticatedEventStore {
 }
 
 private func fetchEventsOffMain(knownCalendars: [MBCalendar], dateFrom: Date, dateTo: Date) -> [MBEvent] {
-    let selectedCalendars = EKEventStore.shared.calendars(for: .event).filter { knownCalendars.map(\.id).contains($0.calendarIdentifier) }
+    // One store for the whole fetch: `shared` can be replaced while it runs.
+    let store = EKEventStore.shared
+    let selectedCalendars = store.calendars(for: .event).filter { knownCalendars.map(\.id).contains($0.calendarIdentifier) }
 
     if selectedCalendars.isEmpty {
         return []
     }
 
-    let predicate = EKEventStore.shared.predicateForEvents(withStart: dateFrom, end: dateTo, calendars: selectedCalendars)
+    let predicate = store.predicateForEvents(withStart: dateFrom, end: dateTo, calendars: selectedCalendars)
     let customRegexes = Defaults[.customRegexes]
 
     var events: [MBEvent] = []
-    for rawEvent in EKEventStore.shared.events(matching: predicate) {
+    for rawEvent in store.events(matching: predicate) {
         guard let calendar = knownCalendars.first(where: { $0.id == rawEvent.calendar.calendarIdentifier }) else {
             PunctualLogger.calendar.warning(
                 "Skipping EventKit event from unknown calendar \(rawEvent.calendar.calendarIdentifier, privacy: .private)"

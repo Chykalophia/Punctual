@@ -172,6 +172,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     relativeTo: anchor
                 )
             },
+            closeDropdownPanel: { [weak self] in self?.windowCoordinator.closeDropdownPanel() },
             openCalendar: { [weak self] in self?.openCalendarWindow() },
             openWorldClock: { [weak self] in self?.openWorldClockWindow() },
             openCameraPreview: { [weak self] event in self?.openCameraPreviewWindow(event: event) },

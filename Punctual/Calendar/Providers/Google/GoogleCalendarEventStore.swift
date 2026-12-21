@@ -123,13 +123,15 @@ final class GCEventStore: NSObject,
     /// Google's event colour palette, cached for the run as Google's `/colors` docs request.
     private var cachedPalette: GoogleColorPalette?
 
-    private var signInTask: Task<Void, Error>?
     private var refreshTask: Task<String, Error>?
 
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.httpMaximumConnectionsPerHost = 6
         cfg.waitsForConnectivity          = true
+        // Bounds the wait for connectivity: the default resource timeout is seven
+        // days, so a refresh started offline would otherwise hang that long.
+        cfg.timeoutIntervalForResource    = 120
         return URLSession(configuration: cfg)
     }()
     private var urlSession: URLSession { Self.session }
@@ -137,6 +139,9 @@ final class GCEventStore: NSObject,
     static let shared = GCEventStore()
     private override init() {
         super.init()
+        // AppAuth's token refreshes and discovery use its own session; give it this
+        // one so they share the bounded offline wait.
+        OIDURLSessionProvider.setSession(Self.session)
         self.authState = restoreAuthState()
         // `didSet` does not run for assignments inside `init`, so delegates and
         // the account address are applied explicitly here.
@@ -224,10 +229,6 @@ final class GCEventStore: NSObject,
                     self.userEmail = state.userEmail
                     Defaults[.googleTokenClientIdentity] = client.tokenIdentity
                     self.completionPage.setAccountEmail(state.userEmail)
-                    let connected = AppMessage.googleAccountConnected(email: self.userEmail ?? "")
-                    if connected.shouldPresent(onboardingCompleted: Defaults[.onboardingCompleted]) {
-                        AppMessageCenter.shared.post(connected)
-                    }
                     cont.resume()
                 } else {
                     cont.resume(throwing: Self.authorizationError(error))
@@ -235,6 +236,21 @@ final class GCEventStore: NSObject,
             }
             self.currentAuthorizationFlow = session
             handler.currentAuthorizationFlow = session
+        }
+
+        // Google leaves out the refresh token when the account had already granted
+        // access. Ask for consent again now, while the user is signing in: without
+        // a refresh token the session lapses within the hour, and background
+        // refreshes never start a sign-in themselves.
+        if !forcePrompt, authState?.refreshToken == nil {
+            handler.cancelHTTPListener()
+            redirectHandler = nil
+            try await signIn(forcePrompt: true)
+            return
+        }
+        let connected = AppMessage.googleAccountConnected(email: userEmail ?? "")
+        if connected.shouldPresent(onboardingCompleted: Defaults[.onboardingCompleted]) {
+            AppMessageCenter.shared.post(connected)
         }
     }
 
@@ -277,8 +293,6 @@ final class GCEventStore: NSObject,
     }
 
     func cancelPendingOperations() {
-        signInTask?.cancel()
-        signInTask = nil
         refreshTask?.cancel()
         refreshTask = nil
 
@@ -294,7 +308,7 @@ final class GCEventStore: NSObject,
     func refreshSources() async {}
 
     func fetchAllCalendars() async throws -> [MBCalendar] {
-        try await ensureSignedIn()
+        try ensureSignedIn()
 
         let url = URL(string: "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250&showHidden=true")!
         let items = try await fetchJSON(url)
@@ -343,6 +357,8 @@ final class GCEventStore: NSObject,
             .init(name: "singleEvents", value: "true"),
             .init(name: "orderBy", value: "startTime"),
             .init(name: "eventTypes", value: "default"),
+            // Google's largest page; `fetchJSON` follows `nextPageToken` past it.
+            .init(name: "maxResults", value: "2500"),
             .init(name: "timeMax", value: timeMax),
             .init(name: "timeMin", value: timeMin)
         ]
@@ -356,7 +372,7 @@ final class GCEventStore: NSObject,
     func fetchEventsForDateRange(for calendars: [MBCalendar],
                                  from: Date,
                                  to: Date) async throws -> [MBEvent] {
-        try await ensureSignedIn()
+        try ensureSignedIn()
         var result: [MBEvent] = []
         var forbiddenErrors: [Error] = []
         var successfulCalendars = 0
@@ -388,20 +404,15 @@ final class GCEventStore: NSObject,
     }
 
     // MARK: - Private helpers
-    private func ensureSignedIn() async throws {
-        if Self.hasReusableSession(authState) {
-            return
+    /// Throws unless there is a session that can refresh itself.
+    ///
+    /// Never starts a sign-in: fetches run on a timer, and a sign-in opens the
+    /// browser. `AuthError.notSignedIn` surfaces as Reconnect in the menu and
+    /// Preferences, and only the user's own connect starts a sign-in.
+    private func ensureSignedIn() throws {
+        guard Self.hasReusableSession(authState) else {
+            throw AuthError.notSignedIn
         }
-
-        let forceConsent = authState?.refreshToken == nil
-        if let running = signInTask { return try await running.value }
-
-        let task = Task {
-            try await signIn(forcePrompt: forceConsent)
-        }
-        signInTask = task
-        defer { signInTask = nil }
-        try await task.value
     }
 
     nonisolated static func hasReusableSession(_ state: OIDAuthState?) -> Bool {
@@ -496,13 +507,40 @@ final class GCEventStore: NSObject,
     }
 
     // MARK: Networking helper
-    /// Fetches a list endpoint and returns its `items` array.
+    /// Fetches a list endpoint and returns its `items` array, following
+    /// `nextPageToken` across every page.
     private func fetchJSON(_ url: URL, calendarID: String? = nil) async throws -> [[String: Any]] {
-        let root = try await fetchRootJSON(url, calendarID: calendarID)
-        guard let items = root["items"] as? [[String: Any]] else {
-            throw GoogleCalendarError.missingItems(url)
+        var items: [[String: Any]] = []
+        var pageURL = url
+        for _ in 0 ..< Self.maximumPages {
+            let root = try await fetchRootJSON(pageURL, calendarID: calendarID)
+            guard let page = root["items"] as? [[String: Any]] else {
+                throw GoogleCalendarError.missingItems(url)
+            }
+            items += page
+            guard let token = root["nextPageToken"] as? String, !token.isEmpty,
+                  let next = Self.url(url, withPageToken: token)
+            else { return items }
+            pageURL = next
         }
+        PunctualLogger.calendar.warning(
+            "Stopped after \(Self.maximumPages, privacy: .public) pages of \(url.path, privacy: .private)"
+        )
         return items
+    }
+
+    /// Upper bound on pages per list request, so a server that keeps returning
+    /// a token cannot loop forever.
+    private static let maximumPages = 20
+
+    /// `url` with its `pageToken` query item set to `token`.
+    nonisolated static func url(_ url: URL, withPageToken token: String) -> URL? {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var query = comps.queryItems ?? []
+        query.removeAll { $0.name == "pageToken" }
+        query.append(URLQueryItem(name: "pageToken", value: token))
+        comps.queryItems = query
+        return comps.url
     }
 
     /// Fetches an endpoint and returns the raw JSON object, for non-list endpoints such as `/colors`.

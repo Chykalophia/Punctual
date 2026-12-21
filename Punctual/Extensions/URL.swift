@@ -32,12 +32,11 @@ extension URL {
                     }
                 }
             } else {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: browserPath)
-                process.arguments = [self.absoluteString]
-
                 do {
-                    try process.run()
+                    try GoogleMeetPWALauncher.launchApplication(
+                        executable: URL(fileURLWithPath: browserPath),
+                        arguments: [self.absoluteString]
+                    )
                 } catch {
                     AppMessageCenter.shared.post(.browserUnavailable(name: browserName))
                     openInDefaultBrowser()

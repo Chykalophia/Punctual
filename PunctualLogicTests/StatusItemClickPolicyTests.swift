@@ -109,4 +109,27 @@ final class StatusItemClickPolicyTests: XCTestCase {
         XCTAssertNil(StatusItemClickPolicy.pendingDown(after: .rightMouseUp))
         XCTAssertNil(StatusItemClickPolicy.pendingDown(after: .nonMouse))
     }
+
+    /// macOS 27 can deliver a right-click as an ordinary click; the physically
+    /// held right button still makes it secondary.
+    func testAHeldRightButtonMakesAnyClickSecondary() {
+        func held(_ input: StatusItemClickPolicy.Input) -> StatusItemClickPolicy.Outcome {
+            StatusItemClickPolicy.outcome(
+                for: input, controlKeyHeld: false, pendingDown: nil, secondaryButtonHeld: true
+            )
+        }
+        XCTAssertEqual(held(.leftMouseDown), .secondary)
+        XCTAssertEqual(held(.leftMouseUp), .secondary)
+        XCTAssertEqual(held(.nonMouse), .secondary)
+        XCTAssertEqual(held(.rightMouseDown), .secondary)
+    }
+
+    func testAHeldRightButtonDoesNotUnswallowTheMouseUp() {
+        XCTAssertEqual(
+            StatusItemClickPolicy.outcome(
+                for: .leftMouseUp, controlKeyHeld: false, pendingDown: .left, secondaryButtonHeld: true
+            ),
+            .ignore
+        )
+    }
 }

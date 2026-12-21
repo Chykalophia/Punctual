@@ -333,9 +333,11 @@ public final class CalendarRepository {
         storeChangeCancellable?.cancel()
         storeChangeCancellable = nil
         guard observesSystemStoreChanges, selection.isEnabled(CalendarSourceKind.macOSEventKit) else { return }
-        let store = EKEventStore.shared
+        // Any store, not `EKEventStore.shared` itself: that store is replaced when the
+        // user grants access or adds an account, and an observer bound to the old one
+        // would go quiet. A change seen by another store (Reminders) only costs a refresh.
         storeChangeCancellable = NotificationCenter.default
-            .publisher(for: .EKEventStoreChanged, object: store)
+            .publisher(for: .EKEventStoreChanged, object: nil)
             .map { _ in () }
             .sink { [weak self] in self?.storeChanged.send() }
     }

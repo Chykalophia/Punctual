@@ -43,25 +43,30 @@ enum StatusItemClickPolicy {
     ///   - controlKeyHeld: Whether Control was held, making a left click secondary.
     ///   - pendingDown: The button whose mouse-down was acted on and whose
     ///     mouse-up has not arrived yet, if any.
+    ///   - secondaryButtonHeld: Whether the right mouse button is physically down.
+    ///     macOS 27 can deliver a right-click as an ordinary click, so this makes
+    ///     any click secondary, whatever the event says.
     static func outcome(
         for input: Input,
         controlKeyHeld: Bool,
-        pendingDown: Button?
+        pendingDown: Button?,
+        secondaryButtonHeld: Bool = false
     ) -> Outcome {
         switch input {
         case .leftMouseDown:
-            return controlKeyHeld ? .secondary : .primary
+            return controlKeyHeld || secondaryButtonHeld ? .secondary : .primary
         case .rightMouseDown:
             return .secondary
         case .leftMouseUp:
             if pendingDown == .left { return .ignore }
-            return controlKeyHeld ? .secondary : .primary
+            return controlKeyHeld || secondaryButtonHeld ? .secondary : .primary
         case .rightMouseUp:
             if pendingDown == .right { return .ignore }
             return .secondary
         case .nonMouse:
-            // No reliable modifier state without a mouse event.
-            return .primary
+            // Control is ignored here: an eventless action can be a keyboard or
+            // VoiceOver activation, and VoiceOver's keys include Control.
+            return secondaryButtonHeld ? .secondary : .primary
         }
     }
 
