@@ -155,8 +155,10 @@ jobs:
           sw_vers
           swift --version
 
+      # Plain `swift test`: coverage is reported by the macos-15 job, and the
+      # Makefile's coverage report does not find SwiftPM 6.4's profile data.
       - name: Run SwiftPM logic tests
-        run: make test-logic-quiet
+        run: swift test --quiet
 
       - name: Run app-hosted tests
         run: make test-app-quiet
