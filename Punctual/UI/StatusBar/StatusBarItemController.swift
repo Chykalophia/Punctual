@@ -266,7 +266,7 @@ final class StatusBarItemController {
             // hit-tested here. An event-less action with no mouse button down is a
             // keyboard or VoiceOver activation, which opens the panel.
             let isPhysicalClick = input != .nonMouse || NSEvent.pressedMouseButtons != 0
-            if isPhysicalClick, isActionChipClick() {
+            if isPhysicalClick, isActionChipClick(event) {
                 joinNextMeeting()
                 return
             }
@@ -302,9 +302,10 @@ final class StatusBarItemController {
 
     /// Whether the click being handled landed on the Join chip.
     ///
-    /// Reads the live pointer and modifiers rather than the event's: on macOS 27 the
-    /// system performs the click at the item's centre with empty modifier flags.
-    private func isActionChipClick() -> Bool {
+    /// Reads live modifiers, and from macOS 27 the live pointer: there the system
+    /// performs the click at the item's centre with empty modifier flags. Earlier
+    /// releases keep the event's own location, which is right for a queued click.
+    private func isActionChipClick(_ event: NSEvent?) -> Bool {
         guard let hitRect = actionChipHitRect,
               let button = statusItem?.button,
               let window = button.window
@@ -314,7 +315,14 @@ final class StatusBarItemController {
         guard NSEvent.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]) else {
             return false
         }
-        let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let pointInWindow: NSPoint
+        if #available(macOS 27, *) {
+            pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        } else if let event, event.window === window {
+            pointInWindow = event.locationInWindow
+        } else {
+            pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        }
         return hitRect.contains(button.convert(pointInWindow, from: nil))
     }
 
